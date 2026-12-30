@@ -6,6 +6,17 @@
     <title>Unity Web Player | Death Train</title>
     <link rel="shortcut icon" href="TemplateData/favicon.ico">
     <link rel="stylesheet" href="TemplateData/style.css">
+    <style>
+      /* Death Train: NO CSS rotation. (Removed 30 Dec ~23:20 after local
+         verification: Unity sizes its canvas from the viewport/AABB, so in
+         portrait the canvas backing store is portrait 780x1688; the 16:9
+         game letterboxes inside it and the CSS stretch+rotate turned it
+         into a narrow distorted strip, and clicks land transposed because
+         Unity maps pointers through the un-rotated bounding rect. The
+         first-tap fullscreen + orientation lock below is the only
+         mechanism: portrait shows the letterboxed menu (readable,
+         undistorted), one tap flips it to true fullscreen landscape.) */
+    </style>
   </head>
   <body>
     <div id="unity-container" class="unity-desktop">
@@ -25,6 +36,46 @@
     </div>
     <script>
       var canvas = document.querySelector("#unity-canvas");
+
+      // Death Train: lock to landscape on the first tap (mobile only).
+      // Browsers only allow screen.orientation.lock() from a user gesture,
+      // so the first pointerdown anywhere requests fullscreen on the game
+      // container and then locks landscape. Feature-detected and wrapped in
+      // try/catch, so desktop and browsers without the API are unaffected.
+      (function () {
+        try {
+          var isTouch = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+            (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+          if (!isTouch) return;
+          var container = document.querySelector("#unity-container");
+          var asked = false;
+          function lockLandscape() {
+            try {
+              if (screen.orientation && screen.orientation.lock) {
+                var l = screen.orientation.lock('landscape');
+                if (l && l.catch) l.catch(function () {});
+              }
+            } catch (e) {}
+          }
+          function goLandscape() {
+            if (asked) return;
+            asked = true;
+            try {
+              if (document.fullscreenElement) { lockLandscape(); return; }
+              if (container && container.requestFullscreen) {
+                var p = container.requestFullscreen();
+                if (p && p.then) { p.then(lockLandscape, lockLandscape); }
+                else { lockLandscape(); }
+              } else if (container && container.webkitRequestFullscreen) {
+                container.webkitRequestFullscreen();
+                lockLandscape();
+              } else { lockLandscape(); }
+            } catch (e) { lockLandscape(); }
+            try { document.addEventListener('fullscreenchange', lockLandscape, { once: true }); } catch (e) {}
+          }
+          document.addEventListener('pointerdown', goLandscape, { once: true });
+        } catch (e) {}
+      })();
 
       // Shows a temporary message banner/ribbon for a few seconds, or
       // a permanent error message on top of the canvas if type=='error'.
