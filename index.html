@@ -37,43 +37,88 @@
     <script>
       var canvas = document.querySelector("#unity-canvas");
 
-      // Death Train: lock to landscape on the first tap (mobile only).
-      // Browsers only allow screen.orientation.lock() from a user gesture,
-      // so the first pointerdown anywhere requests fullscreen on the game
-      // container and then locks landscape. Feature-detected and wrapped in
-      // try/catch, so desktop and browsers without the API are unaffected.
+      // Death Train: lock to landscape on tap (mobile only).
+      // Browsers only allow requestFullscreen + screen.orientation.lock()
+      // from a user gesture, so every tap/click anywhere requests fullscreen
+      // on the game container and then locks landscape. RETRY design: there
+      // is NO one-shot flag — a rejected first attempt (e.g. the tap was
+      // treated as a scroll start, or the async fallback chain lost user
+      // activation) must NOT block later taps. The only "done" guard is
+      // when the page is ALREADY fullscreen AND landscape. A tiny
+      // diagnostic line (bottom-left, temporary — remove later) reports the
+      // last attempt as fs:ok|fail:<err> lock:ok|fail:<err> so a failed
+      // phone can be diagnosed from a screenshot. Feature-detected and
+      // wrapped in try/catch, so desktop and browsers without the API are
+      // unaffected. No CSS rotation, no rotate message.
       (function () {
         try {
           var isTouch = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
             (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
           if (!isTouch) return;
           var container = document.querySelector("#unity-container");
-          var asked = false;
-          function lockLandscape() {
+          var diag = null, diagFs = '-', diagLock = '-', inFlight = false;
+          function setDiag() {
             try {
-              if (screen.orientation && screen.orientation.lock) {
-                var l = screen.orientation.lock('landscape');
-                if (l && l.catch) l.catch(function () {});
+              if (!diag) {
+                diag = document.createElement('div');
+                diag.style.cssText = 'position:fixed;left:6px;bottom:2px;z-index:9999;font:10px monospace;color:rgba(255,255,255,0.55);pointer-events:none;';
+                document.body.appendChild(diag);
               }
+              diag.textContent = 'fs:' + diagFs + ' lock:' + diagLock;
             } catch (e) {}
           }
-          function goLandscape() {
-            if (asked) return;
-            asked = true;
-            try {
-              if (document.fullscreenElement) { lockLandscape(); return; }
-              if (container && container.requestFullscreen) {
-                var p = container.requestFullscreen();
-                if (p && p.then) { p.then(lockLandscape, lockLandscape); }
-                else { lockLandscape(); }
-              } else if (container && container.webkitRequestFullscreen) {
-                container.webkitRequestFullscreen();
-                lockLandscape();
-              } else { lockLandscape(); }
-            } catch (e) { lockLandscape(); }
-            try { document.addEventListener('fullscreenchange', lockLandscape, { once: true }); } catch (e) {}
+          function note(fs, lock) {
+            if (fs !== undefined) diagFs = fs;
+            if (lock !== undefined) diagLock = lock;
+            setDiag();
           }
-          document.addEventListener('pointerdown', goLandscape, { once: true });
+          function isDone() {
+            try {
+              return !!document.fullscreenElement && screen.orientation &&
+                screen.orientation.type && screen.orientation.type.indexOf('landscape') === 0;
+            } catch (e) { return false; }
+          }
+          function errName(e) { return (e && e.name) ? e.name : String(e); }
+          function lockLandscape() {
+            if (!screen.orientation || !screen.orientation.lock) { note(undefined, 'unsupported'); return; }
+            var l;
+            try { l = screen.orientation.lock('landscape'); }
+            catch (e) { note(undefined, 'fail:' + errName(e)); return; }
+            if (l && l.then) {
+              l.then(function () { note(undefined, 'ok'); },
+                     function (e) { note(undefined, 'fail:' + errName(e)); });
+            } else { note(undefined, 'ok'); }
+          }
+          function tryDocElement() {
+            try {
+              var p2 = document.documentElement.requestFullscreen ? document.documentElement.requestFullscreen() : null;
+              if (p2 && p2.then) {
+                p2.then(function () { note('ok'); lockLandscape(); },
+                        function (e) { note('fail:' + errName(e)); lockLandscape(); });
+              } else { lockLandscape(); }
+            } catch (e) { note('fail:' + errName(e)); lockLandscape(); }
+          }
+          function goLandscape() {
+            if (isDone() || inFlight) return;
+            if (document.fullscreenElement) { note('ok'); lockLandscape(); return; }
+            inFlight = true;
+            setTimeout(function () { inFlight = false; }, 1500);
+            var p = null, syncErr = null;
+            try { p = (container && container.requestFullscreen) ? container.requestFullscreen() : null; }
+            catch (e) { syncErr = e; }
+            if (syncErr) { note('fail:' + errName(syncErr)); inFlight = false; tryDocElement(); return; }
+            if (p && p.then) {
+              p.then(function () { inFlight = false; note('ok'); lockLandscape(); },
+                     function (e) { inFlight = false; note('fail:' + errName(e)); tryDocElement(); });
+            } else if (container && container.webkitRequestFullscreen) {
+              try { container.webkitRequestFullscreen(); note('ok'); } catch (e2) { note('fail:' + errName(e2)); }
+              inFlight = false; lockLandscape();
+            } else { inFlight = false; note('fail:no-api'); lockLandscape(); }
+          }
+          setDiag();
+          document.addEventListener('pointerdown', goLandscape);
+          document.addEventListener('click', goLandscape);
+          document.addEventListener('fullscreenchange', function () { if (document.fullscreenElement && !isDone()) lockLandscape(); });
         } catch (e) {}
       })();
 
